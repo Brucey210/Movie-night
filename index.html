@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Movie Night</title>
+<style>
+:root{--bg:#fbf5f3;--card:#fff;--ink:#2a1a24;--mute:#76636e;--line:#ecdde2;--acc:#a3245a;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1117;--card:#261a22;--ink:#f6eaf0;--mute:#b9a3af;--line:#412e3a;--acc:#f07aa8;--on:#2a0a18}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:18px 14px 110px}
+h1,h2{font-family:Georgia,serif;line-height:1.2;margin:0 0 6px}
+button,a.btn,input,select{font:inherit;color:inherit}
+button,a.btn,input,select{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:9px 14px;text-decoration:none}
+a{color:var(--acc)}a.btn{display:inline-block;color:var(--ink)}
+button[aria-pressed=true],button.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.row,.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.row input{flex:1;min-width:0}
+summary{padding:11px 0;font-weight:600;border-bottom:1px solid var(--line)}
+summary small{color:var(--acc);font-weight:400;margin-left:6px}
+#card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:14px}
+#card img{display:block;width:62%;margin:0 auto 14px;border-radius:12px}
+.mute{color:var(--mute);font-size:14px}
+#list button{display:block;width:100%;text-align:left;border-radius:12px;margin-bottom:6px}
+.dock{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center}
+.dock .main{flex:1;max-width:400px;font-weight:700;font-size:18px}
+</style>
+</head>
+<body>
+<main>
+<h1>Movie Night 🍿</h1>
+<form id="setup" hidden>
+ <p>One-time setup: paste your free TMDB API key (v3).</p>
+ <div class="row"><input id="key" aria-label="TMDB API key" autocomplete="off"><button class="main">Save</button></div>
+</form>
+<div id="app">
+ <form id="sf" class="row">
+  <select id="by" aria-label="Search by"><option value="title">Title</option><option value="actor">Actor</option></select>
+  <input id="q" type="search" placeholder="Search…" aria-label="Search"><button>Go</button>
+ </form>
+ <div id="filters"></div>
+ <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button></div>
+ <div id="list"></div>
+ <section id="card" aria-live="polite">Pick what you like, then tap Shuffle.</section>
+</div>
+<p class="mute">This product uses the <a href="https://www.themoviedb.org">TMDB</a> API but is not endorsed or certified by TMDB. Streaming availability by JustWatch.</p>
+</main>
+<div class="dock"><button id="back">← Back</button><button id="shuffle" class="main">🔀 Shuffle</button></div>
+<script>
+const $=id=>document.getElementById(id);
+function el(t,text,p){const e=document.createElement(t);if(text!=null)e.textContent=text;Object.assign(e,p||{});return e}
+let store={key:'',saved:[],seen:[]};
+try{Object.assign(store,JSON.parse(localStorage.getItem('movieNightLive'))||{})}catch(e){}
+const persist=()=>{try{localStorage.setItem('movieNightLive',JSON.stringify(store))}catch(e){}};
+// A link ending in #key=XXXX sets the key up without any typing
+function readHash(){const m=location.hash.match(/^#key=([A-Za-z0-9]+)/);if(m){store.key=m[1];persist();window.history.replaceState(null,'',location.pathname)}}
+function gate(){$('setup').hidden=!!store.key;$('app').hidden=!store.key}
+$('setup').onsubmit=e=>{e.preventDefault();store.key=$('key').value.trim();persist();gate()};
+
+async function api(path,params={}){
+ const u=new URL('https://api.themoviedb.org/3'+path);
+ Object.entries({api_key:store.key,language:'en-AU',...params}).forEach(([k,v])=>u.searchParams.set(k,v));
+ const r=await fetch(u);
+ if(r.status===401){store.key='';persist();gate();throw Error('That API key was not accepted. Please enter it again.')}
+ if(!r.ok)throw Error('TMDB is not responding ('+r.status+'). Try again shortly.');
+ return r.json();
+}
+
+const GENRES={Action:28,Adventure:12,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Fantasy:14,History:36,Horror:27,Music:10402,Mystery:9648,Romance:10749,'Sci-Fi':878,Thriller:53,War:10752,Western:37};
+const groups={
+ genre:{label:'Genre',opts:Object.keys(GENRES),multi:true},
+ theme:{label:'Theme',opts:['friendship','love','road trip','wedding','based on true story','coming of age','heist','time travel','dog','cooking','dancing','small town','revenge','survival']},
+ holiday:{label:'Holidays',opts:['christmas','halloween',"valentine's day",'easter','thanksgiving',"new year's eve",'summer vacation',"mother's day"]},
+ era:{label:'Era',opts:['Before 1990','1990s','2000s','2010s','2020s']}
+};
+const ERA={'Before 1990':['1900','1989'],'1990s':['1990','1999'],'2000s':['2000','2009'],'2010s':['2010','2019'],'2020s':['2020','2029']};
+const sel={};
+for(const [k,g] of Object.entries(groups)){
+ sel[k]=new Set();
+ const d=el('details'),s=el('summary',g.label),n=el('small'),c=el('div',null,{className:'chips'});s.append(n);d.append(s,c);
+ g.opts.forEach(v=>{const b=el('button',v,{type:'button'});b.setAttribute('aria-pressed',false);
+  b.onclick=()=>{const had=sel[k].has(v);if(!g.multi)sel[k].clear();had?sel[k].delete(v):sel[k].add(v);
+   [...c.children].forEach(x=>x.setAttribute('aria-pressed',sel[k].has(x.textContent)));n.textContent=[...sel[k]].join(', ');$('q').value='';pool=null};
+  c.append(b)});
+ $('filters').append(d);
+}
+
+const kwCache={};
+async function keyword(name){
+ if(!kwCache[name]){const r=(await api('/search/keyword',{query:name})).results;
+  const hit=r.find(x=>x.name.toLowerCase()===name)||r[0];
+  if(!hit)throw Error('TMDB has no tag for "'+name+'".');kwCache[name]=hit.id}
+ return kwCache[name];
+}
+let pool=null,current=null,back=[],shown=new Set();
+async function discoverParams(){
+ const p={include_adult:false,sort_by:'popularity.desc','vote_count.gte':100};
+ if(sel.genre.size)p.with_genres=[...sel.genre].map(g=>GENRES[g]).join('|');
+ const tags=[...sel.theme,...sel.holiday];
+ if(tags.length){p.with_keywords=(await Promise.all(tags.map(keyword))).join(',');p['vote_count.gte']=20}
+ const [era]=sel.era;
+ if(era){p['primary_release_date.gte']=ERA[era][0]+'-01-01';p['primary_release_date.lte']=ERA[era][1]+'-12-31'}
+ return p;
+}
+// Returns up to 20 movies: from the search box, or a random page of filtered results
+async function fetchBatch(){
+ const q=$('q').value.trim();
+ if(q&&$('by').value==='title')return (await api('/search/movie',{query:q,include_adult:false})).results;
+ const p=await discoverParams();
+ if(q){const [who]=(await api('/search/person',{query:q})).results;if(!who)return[];p.with_cast=who.id;p['vote_count.gte']=20}
+ if(!pool){const first=await api('/discover/movie',p);pool={pages:Math.min(first.total_pages,25)}}
+ if(!pool.pages)return[];
+ return (await api('/discover/movie',{...p,page:1+Math.floor(Math.random()*pool.pages)})).results;
+}
+const seen=id=>store.seen.some(m=>m.id===id);
+let busy=false;
+async function run(job){
+ if(busy)return;busy=true;$('shuffle').disabled=true;
+ try{await job()}catch(e){$('card').textContent=e.message.startsWith('Failed')?'No internet connection. Try again.':e.message}
+ busy=false;$('shuffle').disabled=false;
+}
+async function shuffle(){
+ let fresh=[];
+ for(let i=0;i<4&&!fresh.length;i++){
+  const batch=(await fetchBatch()).filter(m=>!seen(m.id)&&m.overview);
+  fresh=batch.filter(m=>!shown.has(m.id));
+  if(!fresh.length&&i===3){shown.clear();fresh=batch}
+ }
+ if(!fresh.length){$('card').textContent='No movies found. Try removing a filter.';return}
+ await show(fresh[Math.floor(Math.random()*fresh.length)].id,true);
+}
+async function show(id,remember){
+ const m=await api('/movie/'+id,{append_to_response:'credits,videos,watch/providers'});
+ if(remember&&current&&current!==id)back.push(current);
+ current=id;shown.add(id);draw(m);$('card').scrollIntoView({behavior:'smooth'});
+}
+function draw(m){
+ const c=$('card');c.textContent='';
+ if(m.poster_path)c.append(el('img',null,{src:'https://image.tmdb.org/t/p/w500'+m.poster_path,alt:'Poster for '+m.title}));
+ const facts=[(m.release_date||'').slice(0,4),m.runtime?m.runtime+' min':'',m.vote_count?'⭐ '+m.vote_average.toFixed(1)+' TMDB':''].filter(Boolean).join(' · ');
+ c.append(el('h2',m.title),el('div',facts,{className:'mute'}),el('div',m.genres.map(g=>g.name).join(', '),{className:'mute'}),el('p',m.overview||'No plot available.'));
+ const cast=m.credits.cast.slice(0,4).map(a=>a.name).join(', ');
+ if(cast)c.append(el('p','Starring: '+cast,{className:'mute'}));
+ const au=(m['watch/providers'].results||{}).AU||{};
+ const on=(au.flatrate||[]).map(p=>p.provider_name).join(', ');
+ c.append(el('p',on?'Streaming in Australia: '+on:'Not listed on a subscription service in Australia.',{className:'mute'}));
+ const row=el('div',null,{className:'row'});
+ const link=(t,href)=>el('a',t,{href,target:'_blank',rel:'noopener',className:'btn'});
+ const v=m.videos.results.find(v=>v.site==='YouTube'&&v.type==='Trailer');
+ if(v)row.append(link('▶ Trailer','https://www.youtube.com/watch?v='+v.key));
+ if(m.imdb_id)row.append(link('IMDb','https://www.imdb.com/title/'+m.imdb_id+'/'));
+ if(au.link)row.append(link('📺 Watch options',au.link));
+ for(const [k,off,yes] of [['saved','♡ Save','♥ Saved'],['seen','✓ Seen it','✓ Seen']]){
+  const has=store[k].some(x=>x.id===m.id);
+  const b=el('button',has?yes:off,{type:'button',onclick:()=>{store[k]=has?store[k].filter(x=>x.id!==m.id):[...store[k],{id:m.id,t:m.title}];persist();draw(m);$('list').textContent=''}});
+  b.setAttribute('aria-pressed',has);row.append(b);
+ }
+ c.append(row);
+}
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{
+ const l=$('list'),k=b.dataset.l,open=l.dataset.k===k&&l.childElementCount;l.textContent='';l.dataset.k=k;
+ if(open)return;
+ if(!store[k].length)l.append(el('p','Nothing here yet.'));
+ store[k].forEach(m=>l.append(el('button',m.t,{type:'button',onclick:()=>run(()=>show(m.id,true))})));
+});
+$('shuffle').onclick=()=>run(shuffle);
+$('sf').onsubmit=e=>{e.preventDefault();pool=null;shown.clear();run(shuffle)};
+$('by').onchange=()=>pool=null;
+$('q').oninput=()=>pool=null;
+$('back').onclick=()=>{const id=back.pop();if(id)run(()=>show(id,false))};
+$('clear').onclick=()=>{for(const s of Object.values(sel))s.clear();document.querySelectorAll('.chips button').forEach(b=>b.setAttribute('aria-pressed',false));document.querySelectorAll('summary small').forEach(s=>s.textContent='');$('q').value='';pool=null};
+addEventListener('hashchange',()=>{readHash();gate()});
+readHash();gate();
+</script>
+</body>
+</html>
