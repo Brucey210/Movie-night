@@ -30,6 +30,10 @@ summary small{color:var(--acc);font-weight:400;margin-left:6px}
 #five button{display:flex;gap:12px;width:100%;text-align:left;border-radius:14px;margin-top:10px;padding:10px}
 #five img,#five .noimg{width:64px;height:96px;object-fit:cover;border-radius:8px;flex:none;background:var(--line)}
 #five .plot{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
+#card,#five button{touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#card img,#five img{-webkit-user-drag:none}
+#undo{position:fixed;left:14px;right:14px;bottom:calc(76px + env(safe-area-inset-bottom));max-width:530px;margin:auto;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px}
+#undo button{color:var(--ink)}
 </style>
 </head>
 <body>
@@ -45,18 +49,19 @@ summary small{color:var(--acc);font-weight:400;margin-left:6px}
   <input id="q" type="search" placeholder="Search…" aria-label="Search"><button>Go</button>
  </form>
  <div id="filters"></div>
- <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button></div>
+ <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button><button type="button" data-l="hidden">Removed</button></div>
  <div id="list"></div>
  <section id="five" aria-live="polite"></section>
  <section id="card" aria-live="polite">Pick what you like, then tap Shuffle.</section>
 </div>
 <p class="mute">This product uses the <a href="https://www.themoviedb.org">TMDB</a> API but is not endorsed or certified by TMDB. Streaming availability by JustWatch.</p>
 </main>
+<div id="undo" role="status" hidden><span></span><button type="button">Undo</button></div>
 <div class="dock"><button id="back">← Back</button><button id="shuffle" class="main">🔀 Shuffle</button><button id="pick5">🎲 5 picks</button></div>
 <script>
 const $=id=>document.getElementById(id);
 function el(t,text,p){const e=document.createElement(t);if(text!=null)e.textContent=text;Object.assign(e,p||{});return e}
-let store={key:'',saved:[],seen:[]};
+let store={key:'',saved:[],seen:[],hidden:[]};
 try{Object.assign(store,JSON.parse(localStorage.getItem('movieNightLive'))||{})}catch(e){}
 const persist=()=>{try{localStorage.setItem('movieNightLive',JSON.stringify(store))}catch(e){}};
 // A link ending in #key=XXXX sets the key up without any typing
@@ -134,7 +139,7 @@ async function fetchBatch(){
  if(!pool.pages)return[];
  return (await api('/discover/movie',{...p,page:1+Math.floor(Math.random()*pool.pages)})).results;
 }
-const seen=id=>store.seen.some(m=>m.id===id);
+const seen=id=>store.seen.some(m=>m.id===id)||store.hidden.some(m=>m.id===id);
 let busy=false;
 async function run(job){
  if(busy)return;busy=true;$('shuffle').disabled=$('pick5').disabled=true;
@@ -168,6 +173,7 @@ async function pickFive(){
  for(const m of found.values()){
   shown.add(m.id);
   const b=el('button',null,{type:'button',onclick:()=>run(()=>show(m.id,true))}),t=el('span');
+  b.dataset.id=m.id;swipeable(b,()=>remove(m.id,m.title));
   b.append(m.poster_path?el('img',null,{src:'https://image.tmdb.org/t/p/w154'+m.poster_path,alt:''}):el('span',null,{className:'noimg'}));
   t.append(el('strong',m.title),el('div',[(m.release_date||'').slice(0,4),m.vote_count?'⭐ '+m.vote_average.toFixed(1):''].filter(Boolean).join(' · '),{className:'mute'}),el('div',m.overview,{className:'plot'}));
   b.append(t);box.append(b);
@@ -200,20 +206,58 @@ function draw(m){
   const b=el('button',has?yes:off,{type:'button',onclick:()=>{store[k]=has?store[k].filter(x=>x.id!==m.id):[...store[k],{id:m.id,t:m.title}];persist();draw(m);$('list').textContent=''}});
   b.setAttribute('aria-pressed',has);row.append(b);
  }
- c.append(row);
+ c.append(row,el('p','Swipe left or right to remove this movie for good.',{className:'mute'}));
 }
+function swipeable(node,onSwipe){
+ let x=null,y,dx=0,dragged=false;
+ const reset=()=>{x=null;node.style.transition='transform .2s,opacity .2s';node.style.transform=node.style.opacity=''};
+ node.addEventListener('pointerdown',e=>{dragged=false;dx=0;if(!e.isPrimary||e.button)return;x=e.clientX;y=e.clientY});
+ node.addEventListener('pointermove',e=>{
+  if(x===null||!node.querySelector('h2,strong'))return;
+  dx=e.clientX-x;
+  if(!dragged){if(Math.abs(dx)<12||Math.abs(dx)<Math.abs(e.clientY-y)*1.5)return;dragged=true;node.setPointerCapture(e.pointerId)}
+  node.style.transition='none';node.style.transform='translateX('+dx+'px)';node.style.opacity=Math.max(.3,1-Math.abs(dx)/300);
+ });
+ node.addEventListener('pointerup',()=>{const go=dragged&&Math.abs(dx)>Math.min(110,node.offsetWidth*.3);reset();if(go)onSwipe()});
+ node.addEventListener('pointercancel',reset);
+ // a drag must not also count as a tap on the movie or its links
+ node.addEventListener('click',e=>{if(dragged){e.preventDefault();e.stopPropagation();dragged=false}},true);
+}
+let undoTimer;
+function remove(id,title){
+ const wasSaved=store.saved.find(x=>x.id===id),row=$('five').querySelector('[data-id="'+id+'"]'),next=row&&row.nextSibling,open=current===id&&!!$('card').querySelector('h2');
+ store.hidden.push({id,t:title});store.saved=store.saved.filter(x=>x.id!==id);persist();
+ $('list').textContent='';if(row)row.remove();
+ if(open){
+  current=null;
+  if($('five').querySelector('button'))$('card').textContent='Removed. Tap another pick.';
+  else{$('card').textContent='Removed. Finding another…';run(shuffle)}
+ }
+ const u=$('undo');u.hidden=false;u.querySelector('span').textContent='Removed '+title;
+ u.querySelector('button').onclick=()=>{
+  u.hidden=true;store.hidden=store.hidden.filter(x=>x.id!==id);if(wasSaved)store.saved.push(wasSaved);persist();$('list').textContent='';
+  if(row&&$('five').querySelector('h2'))$('five').insertBefore(row,next&&next.isConnected?next:null);
+  if(open)run(()=>show(id,false));
+ };
+ clearTimeout(undoTimer);undoTimer=setTimeout(()=>u.hidden=true,6000);
+}
+swipeable($('card'),()=>remove(current,$('card').querySelector('h2').textContent));
 document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{
  const l=$('list'),k=b.dataset.l,open=l.dataset.k===k&&l.childElementCount;l.textContent='';l.dataset.k=k;
  if(open)return;
  if(!store[k].length)l.append(el('p','Nothing here yet.'));
- store[k].forEach(m=>l.append(el('button',m.t,{type:'button',onclick:()=>run(()=>show(m.id,true))})));
+ if(k==='hidden'&&store[k].length)l.append(el('p','Tap a movie to bring it back.',{className:'mute'}));
+ store[k].forEach(m=>l.append(el('button',m.t,{type:'button',onclick:e=>{
+  if(k!=='hidden')return run(()=>show(m.id,true));
+  store.hidden=store.hidden.filter(x=>x.id!==m.id);persist();e.target.remove();
+ }})));
 });
 $('shuffle').onclick=()=>run(shuffle);
 $('pick5').onclick=()=>run(pickFive);
 $('sf').onsubmit=e=>{e.preventDefault();pool=null;shown.clear();run(shuffle)};
 $('by').onchange=()=>pool=null;
 $('q').oninput=()=>pool=null;
-$('back').onclick=()=>{const id=back.pop();if(id)run(()=>show(id,false))};
+$('back').onclick=()=>{let id=back.pop();while(id&&store.hidden.some(x=>x.id===id))id=back.pop();if(id)run(()=>show(id,false))};
 $('clear').onclick=()=>{for(const s of Object.values(sel))s.clear();document.querySelectorAll('.chips button').forEach(b=>b.setAttribute('aria-pressed',false));document.querySelectorAll('summary small').forEach(s=>s.textContent='');$('q').value='';$('year').value='';$('five').textContent='';pool=null};
 addEventListener('hashchange',()=>{readHash();gate()});
 readHash();gate();
