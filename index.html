@@ -85,7 +85,7 @@ async function api(path,params={}){
 }
 
 const GENRES={Action:28,Adventure:12,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Fantasy:14,History:36,Horror:27,Music:10402,Mystery:9648,Romance:10749,'Sci-Fi':878,Thriller:53,War:10752,Western:37};
-const TV_GENRES={'Action & Adventure':10759,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Kids:10762,Mystery:9648,News:10763,Reality:10764,'Sci-Fi & Fantasy':10765,Soap:10766,Talk:10767,'War & Politics':10768,Western:37};
+const TV_GENRES={'Action & Adventure':10759,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Horror:0,Kids:10762,Mystery:9648,News:10763,Reality:10764,'Sci-Fi & Fantasy':10765,Soap:10766,Talk:10767,'War & Politics':10768,Western:37};
 const genreMap=()=>isTv()?TV_GENRES:GENRES;
 const groups={
  genre:{label:'Genre',opts:Object.keys(GENRES),multi:true},
@@ -127,8 +127,10 @@ async function discoverParams(){
  const p={include_adult:false,sort_by:'popularity.desc','vote_count.gte':isTv()?50:100};
  // popular TV is otherwise full of chat shows and news
  if(isTv()&&!sel.genre.size)p.without_genres='10763,10767';
- if(sel.genre.size)p.with_genres=[...sel.genre].map(g=>genreMap()[g]).join('|');
+ const ids=[...sel.genre].map(g=>genreMap()[g]).filter(Boolean);
+ if(ids.length)p.with_genres=ids.join('|');
  const tags=[...sel.theme,...sel.holiday];
+ if(isTv()&&sel.genre.has('Horror'))tags.push('horror');
  if(tags.length){p.with_keywords=(await Promise.all(tags.map(keyword))).join(',');p['vote_count.gte']=20}
  if(minRating()){p['vote_average.gte']=minRating();p['vote_count.gte']=Math.min(p['vote_count.gte'],50)}
  const [era]=sel.era,y=year();
@@ -151,7 +153,7 @@ async function fetchBatch(){
  if(q){const [who]=(await api('/search/person',{query:q})).results;if(!who)return[];actor=who.id}
  // TMDB can't filter TV by actor, so start from the actor's own credits
  if(actor&&isTv()){
-  const ids=[...sel.genre].map(g=>TV_GENRES[g]),chat=[10763,10764,10767];
+  const ids=[...sel.genre].map(g=>TV_GENRES[g]).filter(Boolean),chat=[10763,10764,10767];
   return (await api('/person/'+actor+'/tv_credits')).cast.map(tidy).filter(m=>fits(m)&&(m.episode_count||0)>=3&&
    (ids.length?m.genre_ids.some(i=>ids.includes(i)):!m.genre_ids.some(i=>chat.includes(i))));
  }
