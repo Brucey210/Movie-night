@@ -49,7 +49,7 @@ summary small{color:var(--acc);font-weight:400;margin-left:6px}
   <input id="q" type="search" placeholder="Search…" aria-label="Search"><button>Go</button>
  </form>
  <div id="filters"></div>
- <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button><button type="button" data-l="hidden">Removed</button></div>
+ <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button><button type="button" data-l="hidden">Excluded list</button></div>
  <div id="list"></div>
  <section id="five" aria-live="polite"></section>
  <section id="card" aria-live="polite">Pick what you like, then tap Shuffle.</section>
@@ -206,7 +206,7 @@ function draw(m){
   const b=el('button',has?yes:off,{type:'button',onclick:()=>{store[k]=has?store[k].filter(x=>x.id!==m.id):[...store[k],{id:m.id,t:m.title}];persist();draw(m);$('list').textContent=''}});
   b.setAttribute('aria-pressed',has);row.append(b);
  }
- c.append(row,el('p','Swipe left or right to remove this movie for good.',{className:'mute'}));
+ c.append(row,el('p','Swipe left or right to add this movie to your Excluded list.',{className:'mute'}));
 }
 function swipeable(node,onSwipe){
  let x=null,y,dx=0,dragged=false;
@@ -230,10 +230,10 @@ function remove(id,title){
  $('list').textContent='';if(row)row.remove();
  if(open){
   current=null;
-  if($('five').querySelector('button'))$('card').textContent='Removed. Tap another pick.';
-  else{$('card').textContent='Removed. Finding another…';run(shuffle)}
+  if($('five').querySelector('button'))$('card').textContent='Excluded. Tap another pick.';
+  else{$('card').textContent='Excluded. Finding another…';run(shuffle)}
  }
- const u=$('undo');u.hidden=false;u.querySelector('span').textContent='Removed '+title;
+ const u=$('undo');u.hidden=false;u.querySelector('span').textContent='Excluded '+title;
  u.querySelector('button').onclick=()=>{
   u.hidden=true;store.hidden=store.hidden.filter(x=>x.id!==id);if(wasSaved)store.saved.push(wasSaved);persist();$('list').textContent='';
   if(row&&$('five').querySelector('h2'))$('five').insertBefore(row,next&&next.isConnected?next:null);
@@ -246,7 +246,7 @@ document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{
  const l=$('list'),k=b.dataset.l,open=l.dataset.k===k&&l.childElementCount;l.textContent='';l.dataset.k=k;
  if(open)return;
  if(!store[k].length)l.append(el('p','Nothing here yet.'));
- if(k==='hidden'&&store[k].length)l.append(el('p','Tap a movie to bring it back.',{className:'mute'}));
+ if(k==='hidden'&&store[k].length)l.append(el('p','Excluded movies. Tap one to bring it back.',{className:'mute'}));
  store[k].forEach(m=>l.append(el('button',m.t,{type:'button',onclick:e=>{
   if(k!=='hidden')return run(()=>show(m.id,true));
   store.hidden=store.hidden.filter(x=>x.id!==m.id);persist();e.target.remove();
