@@ -85,7 +85,8 @@ async function api(path,params={}){
 }
 
 const GENRES={Action:28,Adventure:12,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Fantasy:14,History:36,Horror:27,Music:10402,Mystery:9648,Romance:10749,'Sci-Fi':878,Thriller:53,War:10752,Western:37};
-const TV_GENRES={'Action & Adventure':10759,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Horror:0,Kids:10762,Mystery:9648,News:10763,Reality:10764,'Sci-Fi & Fantasy':10765,Soap:10766,Talk:10767,'War & Politics':10768,Western:37};
+const TV_GENRES={'Action & Adventure':10759,Animation:16,Comedy:35,Crime:80,Documentary:99,Drama:18,Family:10751,Horror:0,Kids:10762,Mystery:9648,News:10763,Reality:10764,Romance:0,'Sci-Fi & Fantasy':10765,Soap:10766,Talk:10767,Thriller:0,'War & Politics':10768,Western:37};
+// A genre id of 0 means TMDB has no TV genre for it, so it is matched by tag
 const genreMap=()=>isTv()?TV_GENRES:GENRES;
 const groups={
  genre:{label:'Genre',opts:Object.keys(GENRES),multi:true},
@@ -130,8 +131,10 @@ async function discoverParams(){
  const ids=[...sel.genre].map(g=>genreMap()[g]).filter(Boolean);
  if(ids.length)p.with_genres=ids.join('|');
  const tags=[...sel.theme,...sel.holiday];
- if(isTv()&&sel.genre.has('Horror'))tags.push('horror');
- if(tags.length){p.with_keywords=(await Promise.all(tags.map(keyword))).join(',');p['vote_count.gte']=20}
+ const tagGenres=[...sel.genre].filter(g=>genreMap()[g]===0).map(g=>g.toLowerCase());
+ // tag genres on their own match any of them; with a theme or holiday, all must match
+ const all=[...tags,...tagGenres];
+ if(all.length){p.with_keywords=(await Promise.all(all.map(keyword))).join(tags.length?',':'|');p['vote_count.gte']=20}
  if(minRating()){p['vote_average.gte']=minRating();p['vote_count.gte']=Math.min(p['vote_count.gte'],50)}
  const [era]=sel.era,y=year();
  const date=isTv()?'first_air_date':'primary_release_date';
