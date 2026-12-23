@@ -25,7 +25,11 @@ summary small{color:var(--acc);font-weight:400;margin-left:6px}
 .mute{color:var(--mute);font-size:14px}
 #list button{display:block;width:100%;text-align:left;border-radius:12px;margin-bottom:6px}
 .dock{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center}
-.dock .main{flex:1;max-width:400px;font-weight:700;font-size:18px}
+.dock button{white-space:nowrap}.dock .main{flex:1;max-width:260px;font-weight:700;font-size:18px}
+#year{width:100%;margin:0 0 10px}
+#five button{display:flex;gap:12px;width:100%;text-align:left;border-radius:14px;margin-top:10px;padding:10px}
+#five img,#five .noimg{width:64px;height:96px;object-fit:cover;border-radius:8px;flex:none;background:var(--line)}
+#five .plot{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px}
 </style>
 </head>
 <body>
@@ -43,11 +47,12 @@ summary small{color:var(--acc);font-weight:400;margin-left:6px}
  <div id="filters"></div>
  <div class="row"><button type="button" id="clear">Clear all</button><button type="button" data-l="saved">My watchlist</button><button type="button" data-l="seen">Seen</button></div>
  <div id="list"></div>
+ <section id="five" aria-live="polite"></section>
  <section id="card" aria-live="polite">Pick what you like, then tap Shuffle.</section>
 </div>
 <p class="mute">This product uses the <a href="https://www.themoviedb.org">TMDB</a> API but is not endorsed or certified by TMDB. Streaming availability by JustWatch.</p>
 </main>
-<div class="dock"><button id="back">← Back</button><button id="shuffle" class="main">🔀 Shuffle</button></div>
+<div class="dock"><button id="back">← Back</button><button id="shuffle" class="main">🔀 Shuffle</button><button id="pick5">🎲 5 picks</button></div>
 <script>
 const $=id=>document.getElementById(id);
 function el(t,text,p){const e=document.createElement(t);if(text!=null)e.textContent=text;Object.assign(e,p||{});return e}
@@ -73,7 +78,8 @@ const groups={
  genre:{label:'Genre',opts:Object.keys(GENRES),multi:true},
  theme:{label:'Theme',opts:['friendship','love','road trip','wedding','based on true story','coming of age','heist','time travel','dog','cooking','dancing','small town','revenge','survival']},
  holiday:{label:'Holidays',opts:['christmas','halloween',"valentine's day",'easter','thanksgiving',"new year's eve",'summer vacation',"mother's day"]},
- era:{label:'Era',opts:['Before 1990','1990s','2000s','2010s','2020s']}
+ era:{label:'Era',opts:['Before 1990','1990s','2000s','2010s','2020s']},
+ rating:{label:'TMDB rating',opts:['5+','6+','7+','8+']}
 };
 const ERA={'Before 1990':['1900','1989'],'1990s':['1990','1999'],'2000s':['2000','2009'],'2010s':['2010','2019'],'2020s':['2020','2029']};
 const sel={};
@@ -82,10 +88,18 @@ for(const [k,g] of Object.entries(groups)){
  const d=el('details'),s=el('summary',g.label),n=el('small'),c=el('div',null,{className:'chips'});s.append(n);d.append(s,c);
  g.opts.forEach(v=>{const b=el('button',v,{type:'button'});b.setAttribute('aria-pressed',false);
   b.onclick=()=>{const had=sel[k].has(v);if(!g.multi)sel[k].clear();had?sel[k].delete(v):sel[k].add(v);
-   [...c.children].forEach(x=>x.setAttribute('aria-pressed',sel[k].has(x.textContent)));n.textContent=[...sel[k]].join(', ');$('q').value='';pool=null};
+   [...c.children].forEach(x=>x.setAttribute('aria-pressed',sel[k].has(x.textContent)));n.textContent=[...sel[k]].join(', ');if(k==='era')$('year').value='';if(k!=='era'&&k!=='rating')$('q').value='';pool=null};
   c.append(b)});
+ if(k==='era'){
+  const y=el('input',null,{id:'year',type:'number',inputMode:'numeric',min:1900,max:2030,placeholder:'Or type a year, e.g. 1997'});
+  y.setAttribute('aria-label','Specific year');
+  y.oninput=()=>{sel.era.clear();[...c.children].forEach(x=>x.setAttribute('aria-pressed',false));n.textContent=y.value;pool=null;shown.clear()};
+  d.append(y);
+ }
  $('filters').append(d);
 }
+const year=()=>{const v=$('year').value.trim();if(v&&!/^(19|20)\d\d$/.test(v))throw Error('Enter the year as four digits, like 1997.');return v};
+const minRating=()=>parseInt([...sel.rating][0])||0;
 
 const kwCache={};
 async function keyword(name){
@@ -100,14 +114,20 @@ async function discoverParams(){
  if(sel.genre.size)p.with_genres=[...sel.genre].map(g=>GENRES[g]).join('|');
  const tags=[...sel.theme,...sel.holiday];
  if(tags.length){p.with_keywords=(await Promise.all(tags.map(keyword))).join(',');p['vote_count.gte']=20}
- const [era]=sel.era;
- if(era){p['primary_release_date.gte']=ERA[era][0]+'-01-01';p['primary_release_date.lte']=ERA[era][1]+'-12-31'}
+ if(minRating()){p['vote_average.gte']=minRating();p['vote_count.gte']=Math.min(p['vote_count.gte'],50)}
+ const [era]=sel.era,y=year();
+ if(y){p.primary_release_year=y;p['vote_count.gte']=Math.min(p['vote_count.gte'],20)}
+ else if(era){p['primary_release_date.gte']=ERA[era][0]+'-01-01';p['primary_release_date.lte']=ERA[era][1]+'-12-31'}
  return p;
 }
 // Returns up to 20 movies: from the search box, or a random page of filtered results
 async function fetchBatch(){
  const q=$('q').value.trim();
- if(q&&$('by').value==='title')return (await api('/search/movie',{query:q,include_adult:false})).results;
+ if(q&&$('by').value==='title'){
+  const y=year(),[era]=sel.era,s={query:q,include_adult:false};if(y)s.primary_release_year=y;
+  return (await api('/search/movie',s)).results.filter(m=>{const my=(m.release_date||'').slice(0,4);
+   return m.vote_average>=minRating()&&(y||!era||(my>=ERA[era][0]&&my<=ERA[era][1]))});
+ }
  const p=await discoverParams();
  if(q){const [who]=(await api('/search/person',{query:q})).results;if(!who)return[];p.with_cast=who.id;p['vote_count.gte']=20}
  if(!pool){const first=await api('/discover/movie',p);pool={pages:Math.min(first.total_pages,25)}}
@@ -117,11 +137,12 @@ async function fetchBatch(){
 const seen=id=>store.seen.some(m=>m.id===id);
 let busy=false;
 async function run(job){
- if(busy)return;busy=true;$('shuffle').disabled=true;
+ if(busy)return;busy=true;$('shuffle').disabled=$('pick5').disabled=true;
  try{await job()}catch(e){$('card').textContent=e.message.startsWith('Failed')?'No internet connection. Try again.':e.message}
- busy=false;$('shuffle').disabled=false;
+ busy=false;$('shuffle').disabled=$('pick5').disabled=false;
 }
 async function shuffle(){
+ $('five').textContent='';
  let fresh=[];
  for(let i=0;i<4&&!fresh.length;i++){
   const batch=(await fetchBatch()).filter(m=>!seen(m.id)&&m.overview);
@@ -131,6 +152,28 @@ async function shuffle(){
  if(!fresh.length){$('card').textContent='No movies found. Try removing a filter.';return}
  await show(fresh[Math.floor(Math.random()*fresh.length)].id,true);
 }
+async function pickFive(){
+ const found=new Map();
+ for(let i=0;i<8&&found.size<5;i++){
+  const batch=(await fetchBatch()).filter(m=>!seen(m.id)&&m.overview&&!shown.has(m.id)&&!found.has(m.id));
+  while(batch.length&&found.size<5){
+   const [m]=batch.splice(Math.floor(Math.random()*batch.length),1);found.set(m.id,m);
+   if(found.size%2===0&&pool&&pool.pages>1)break; // mix results from different pages
+  }
+ }
+ if(!found.size&&shown.size){shown.clear();return pickFive()}
+ const box=$('five');box.textContent='';$('card').textContent=found.size?'Tap a movie for the full details.':'No movies found. Try removing a filter.';
+ if(!found.size)return;
+ box.append(el('h2',found.size+(found.size===1?' pick':' picks')));
+ for(const m of found.values()){
+  shown.add(m.id);
+  const b=el('button',null,{type:'button',onclick:()=>run(()=>show(m.id,true))}),t=el('span');
+  b.append(m.poster_path?el('img',null,{src:'https://image.tmdb.org/t/p/w154'+m.poster_path,alt:''}):el('span',null,{className:'noimg'}));
+  t.append(el('strong',m.title),el('div',[(m.release_date||'').slice(0,4),m.vote_count?'⭐ '+m.vote_average.toFixed(1):''].filter(Boolean).join(' · '),{className:'mute'}),el('div',m.overview,{className:'plot'}));
+  b.append(t);box.append(b);
+ }
+ box.scrollIntoView({behavior:'smooth'});
+}
 async function show(id,remember){
  const m=await api('/movie/'+id,{append_to_response:'credits,videos,watch/providers'});
  if(remember&&current&&current!==id)back.push(current);
@@ -139,8 +182,8 @@ async function show(id,remember){
 function draw(m){
  const c=$('card');c.textContent='';
  if(m.poster_path)c.append(el('img',null,{src:'https://image.tmdb.org/t/p/w500'+m.poster_path,alt:'Poster for '+m.title}));
- const facts=[(m.release_date||'').slice(0,4),m.runtime?m.runtime+' min':'',m.vote_count?'⭐ '+m.vote_average.toFixed(1)+' TMDB':''].filter(Boolean).join(' · ');
- c.append(el('h2',m.title),el('div',facts,{className:'mute'}),el('div',m.genres.map(g=>g.name).join(', '),{className:'mute'}),el('p',m.overview||'No plot available.'));
+ const facts=[(m.release_date||'').slice(0,4),m.runtime?m.runtime+' min':'',''].filter(Boolean).join(' · ');
+ c.append(el('h2',m.title),el('div',facts,{className:'mute'}),el('a',m.vote_count?'⭐ '+m.vote_average.toFixed(1)+' on TMDB ↗':'View on TMDB ↗',{href:'https://www.themoviedb.org/movie/'+m.id,target:'_blank',rel:'noopener'}),el('div',m.genres.map(g=>g.name).join(', '),{className:'mute'}),el('p',m.overview||'No plot available.'));
  const cast=m.credits.cast.slice(0,4).map(a=>a.name).join(', ');
  if(cast)c.append(el('p','Starring: '+cast,{className:'mute'}));
  const au=(m['watch/providers'].results||{}).AU||{};
@@ -166,11 +209,12 @@ document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{
  store[k].forEach(m=>l.append(el('button',m.t,{type:'button',onclick:()=>run(()=>show(m.id,true))})));
 });
 $('shuffle').onclick=()=>run(shuffle);
+$('pick5').onclick=()=>run(pickFive);
 $('sf').onsubmit=e=>{e.preventDefault();pool=null;shown.clear();run(shuffle)};
 $('by').onchange=()=>pool=null;
 $('q').oninput=()=>pool=null;
 $('back').onclick=()=>{const id=back.pop();if(id)run(()=>show(id,false))};
-$('clear').onclick=()=>{for(const s of Object.values(sel))s.clear();document.querySelectorAll('.chips button').forEach(b=>b.setAttribute('aria-pressed',false));document.querySelectorAll('summary small').forEach(s=>s.textContent='');$('q').value='';pool=null};
+$('clear').onclick=()=>{for(const s of Object.values(sel))s.clear();document.querySelectorAll('.chips button').forEach(b=>b.setAttribute('aria-pressed',false));document.querySelectorAll('summary small').forEach(s=>s.textContent='');$('q').value='';$('year').value='';$('five').textContent='';pool=null};
 addEventListener('hashchange',()=>{readHash();gate()});
 readHash();gate();
 </script>
